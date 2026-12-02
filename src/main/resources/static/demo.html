@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>预约调度服务 · 演示</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: "Microsoft YaHei", system-ui, sans-serif;
+    background: #0f1115; color: #e6e8ee;
+  }
+  header {
+    padding: 18px 28px; border-bottom: 1px solid #23262f;
+    display: flex; align-items: center; gap: 14px;
+  }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header .tag { font-size: 12px; color: #8b93a7; border: 1px solid #2c3040; padding: 2px 8px; border-radius: 10px; }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px 28px 60px; }
+  section { margin-bottom: 28px; }
+  h2 { font-size: 14px; color: #8b93a7; font-weight: 500; margin: 0 0 12px; letter-spacing: .5px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  input, select, button {
+    font: inherit; color: inherit; background: #171a21;
+    border: 1px solid #2c3040; border-radius: 8px; padding: 9px 12px; outline: none;
+  }
+  input:focus, select:focus { border-color: #4c7dff; }
+  button { cursor: pointer; background: #1b1f29; }
+  button:hover { border-color: #4c7dff; }
+  button.primary { background: #4c7dff; border-color: #4c7dff; color: #fff; }
+  button.primary:hover { background: #3f6ce6; }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .card {
+    border: 1px solid #23262f; border-radius: 10px; padding: 14px; background: #141720;
+    cursor: pointer; transition: .15s;
+  }
+  .card:hover { border-color: #3a4157; }
+  .card.active { border-color: #4c7dff; box-shadow: 0 0 0 1px #4c7dff33; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; }
+  .card p { margin: 2px 0; font-size: 12px; color: #8b93a7; }
+  .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+  .slot {
+    padding: 10px 4px; text-align: center; font-size: 13px;
+    border: 1px solid #2c3040; border-radius: 8px; background: #171a21; cursor: pointer;
+  }
+  .slot:hover:not(.taken) { border-color: #4c7dff; }
+  .slot.taken { color: #5b6276; background: #121419; text-decoration: line-through; cursor: not-allowed; }
+  .slot.ok { border-color: #2f6b4f; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #23262f; }
+  th { color: #8b93a7; font-weight: 500; }
+  .badge { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+  .PENDING { background: #3a3418; color: #e3c25a; }
+  .CONFIRMED { background: #16333f; color: #66c2e0; }
+  .CHECKED_IN { background: #1c3a29; color: #63d18c; }
+  .CANCELLED { background: #2b2f3a; color: #8b93a7; }
+  .COMPLETED, .NO_SHOW { background: #2b2f3a; color: #8b93a7; }
+  #toast {
+    position: fixed; right: 20px; bottom: 20px; max-width: 420px;
+    background: #1b1f29; border: 1px solid #2c3040; border-radius: 10px;
+    padding: 12px 16px; font-size: 13px; display: none; white-space: pre-wrap;
+  }
+  #toast.ok { border-color: #2f6b4f; }
+  #toast.err { border-color: #7a3030; }
+  .hint { font-size: 12px; color: #6f7789; margin-top: 8px; }
+  code { background: #171a21; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>预约调度服务</h1>
+  <span class="tag">Spring Boot 3.5 · MySQL 8 · 30 分钟槽位 · 唯一索引防超卖</span>
+</header>
+
+<main>
+  <section>
+    <h2>1. 登录</h2>
+    <div class="row">
+      <input id="username" value="admin" placeholder="用户名" style="width:140px" />
+      <input id="password" value="123456" type="password" placeholder="密码" style="width:140px" />
+      <button class="primary" onclick="login()">登录</button>
+      <span id="loginState" class="hint"></span>
+    </div>
+    <p class="hint">演示账号：admin / alice / bob，密码都是 123456</p>
+  </section>
+
+  <section>
+    <h2>2. 选择资源</h2>
+    <div id="resources" class="cards"></div>
+  </section>
+
+  <section>
+    <h2>3. 选择日期与时段</h2>
+    <div class="row">
+      <input type="date" id="date" />
+      <button onclick="loadSlots()">查看空闲时段</button>
+      <span class="hint" id="slotHint"></span>
+    </div>
+    <div id="slots" class="slots" style="margin-top:12px"></div>
+    <p class="hint">灰色划线 = 已被占用；点击绿色时段即可下单。同一时段并发下单，只有一个会成功（另一个收到 409）。</p>
+  </section>
+
+  <section>
+    <h2>4. 我的预约</h2>
+    <div class="row" style="margin-bottom:10px">
+      <button class="ghost" onclick="loadMine()">刷新</button>
+    </div>
+    <table>
+      <thead>
+        <tr><th>ID</th><th>资源</th><th>时间</th><th>状态</th><th>操作</th></tr>
+      </thead>
+      <tbody id="mine"><tr><td colspan="5" class="hint">登录后查看</td></tr></tbody>
+    </table>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+const state = { token: null, resourceId: null, slots: [] };
+
+const $ = (id) => document.getElementById(id);
+
+function toast(msg, type = "") {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = type;
+  el.style.display = "block";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => (el.style.display = "none"), 6000);
+}
+
+async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (state.token) headers["Authorization"] = "Bearer " + state.token;
+  const res = await fetch(path, { ...options, headers });
+  let body = null;
+  try { body = await res.json(); } catch (e) { /* ignore */ }
+  if (!res.ok || (body && body.code !== 0)) {
+    const msg = (body && body.message) || ("HTTP " + res.status);
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return body ? body.data : null;
+}
+
+async function login() {
+  try {
+    const data = await api("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username: $("username").value.trim(), password: $("password").value }),
+    });
+    state.token = data.token;
+    $("loginState").textContent = `已登录：${data.username}（${data.role}）token ${data.token.slice(0, 8)}…`;
+    toast("登录成功", "ok");
+    await Promise.all([loadResources(), loadMine()]);
+  } catch (e) {
+    toast("登录失败：" + e.message, "err");
+  }
+}
+
+async function loadResources() {
+  try {
+    const list = await api("/api/resources");
+    const box = $("resources");
+    box.innerHTML = "";
+    list.forEach((r, i) => {
+      const div = document.createElement("div");
+      div.className = "card" + (i === 0 ? " active" : "");
+      div.innerHTML = `<h3>${r.name}</h3>
+        <p>${r.type} · ${r.location || ""}</p>
+        <p>开放 ${r.openTime.slice(0,5)} - ${r.closeTime.slice(0,5)} · 每格 ${r.slotMinutes} 分钟</p>`;
+      div.onclick = () => {
+        state.resourceId = r.id;
+        document.querySelectorAll(".card").forEach((c) => c.classList.remove("active"));
+        div.classList.add("active");
+        loadSlots();
+      };
+      box.appendChild(div);
+      if (i === 0) state.resourceId = r.id;
+    });
+    if (list.length) loadSlots();
+  } catch (e) {
+    toast("加载资源失败：" + e.message, "err");
+  }
+}
+
+function tomorrow() {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+async function loadSlots() {
+  if (!state.resourceId) return;
+  const date = $("date").value || tomorrow();
+  $("date").value = date;
+  try {
+    const slots = await api(`/api/resources/${state.resourceId}/slots?date=${date}`);
+    state.slots = slots;
+    const box = $("slots");
+    box.innerHTML = "";
+    slots.forEach((s) => {
+      const div = document.createElement("div");
+      const time = s.start.slice(11, 16);
+      div.className = "slot" + (s.available ? " ok" : " taken");
+      div.textContent = time;
+      div.title = s.available ? "点击预约这 30 分钟" : "已被占用";
+      if (s.available) div.onclick = () => book(s);
+      box.appendChild(div);
+    });
+    const free = slots.filter((s) => s.available).length;
+    $("slotHint").textContent = `${date}：空闲 ${free} / 共 ${slots.length} 个时段`;
+  } catch (e) {
+    toast("查询时段失败：" + e.message, "err");
+  }
+}
+
+async function book(slot) {
+  const requestId = (crypto.randomUUID ? crypto.randomUUID() : "req-" + Date.now());
+  try {
+    const data = await api("/api/reservations", {
+      method: "POST",
+      body: JSON.stringify({
+        resourceId: state.resourceId,
+        startAt: slot.start,
+        endAt: slot.end,
+        requestId,
+      }),
+    });
+    toast(`下单成功：预约 #${data.id}\n${data.startAt} ~ ${data.endAt}\n状态 ${data.status}`, "ok");
+    await Promise.all([loadSlots(), loadMine()]);
+  } catch (e) {
+    toast(`下单失败（${e.status}）：${e.message}`, "err");
+    await loadSlots();
+  }
+}
+
+const STATUS_TEXT = {
+  PENDING: "待确认", CONFIRMED: "已确认", CHECKED_IN: "已签到",
+  COMPLETED: "已完成", CANCELLED: "已取消", NO_SHOW: "爽约",
+};
+
+async function loadMine() {
+  if (!state.token) return;
+  try {
+    const list = await api("/api/reservations/mine");
+    const tbody = $("mine");
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="hint">还没有预约</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = "";
+    list.forEach((r) => {
+      const tr = document.createElement("tr");
+      const canCancel = r.status === "PENDING" || r.status === "CONFIRMED";
+      const buttons = [];
+      if (r.status === "PENDING") {
+        buttons.push(`<button class="ghost" onclick="confirmRes(${r.id})">确认</button>`);
+      }
+      if (r.status === "CANCELLED") {
+        buttons.push(`<button class="ghost" onclick="restore(${r.id})">恢复</button>`);
+      }
+      if (canCancel) {
+        buttons.push(`<button class="ghost" onclick="cancel(${r.id})">取消</button>`);
+      }
+      tr.innerHTML = `
+        <td>#${r.id}</td>
+        <td>${r.resourceName || r.resourceId}</td>
+        <td>${r.startAt.replace("T", " ").slice(0, 16)} ~ ${r.endAt.slice(11, 16)}</td>
+        <td><span class="badge ${r.status}">${STATUS_TEXT[r.status] || r.status}</span></td>
+        <td>${buttons.join(" ")}</td>`;
+      tbody.appendChild(tr);
+    });
+  } catch (e) {
+    toast("加载我的预约失败：" + e.message, "err");
+  }
+}
+
+async function restore(id) {
+  try {
+    const data = await api(`/api/reservations/${id}/restore`, { method: "POST" });
+    toast(`预约 #${id} 已恢复，状态：${STATUS_TEXT[data.status] || data.status}`, "ok");
+    await Promise.all([loadSlots(), loadMine()]);
+  } catch (e) {
+    toast("恢复失败：" + e.message, "err");
+  }
+}
+
+async function confirmRes(id) {
+  try {
+    const data = await api(`/api/reservations/${id}/confirm`, { method: "POST" });
+    toast(`预约 #${id} 已确认，状态：${STATUS_TEXT[data.status] || data.status}`, "ok");
+    await loadMine();
+  } catch (e) {
+    toast("确认失败：" + e.message, "err");
+  }
+}
+
+async function cancel(id) {
+  try {
+    await api(`/api/reservations/${id}/cancel`, { method: "POST" });
+    toast(`预约 #${id} 已取消，时段已释放`, "ok");
+    await Promise.all([loadSlots(), loadMine()]);
+  } catch (e) {
+    toast("取消失败：" + e.message, "err");
+  }
+}
+
+$("date").value = tomorrow();
+</script>
+</body>
+</html>
